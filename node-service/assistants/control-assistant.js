@@ -53,6 +53,64 @@ ControlAssistant.prototype.listThemes = function(future, args) {
 	future.result = { returnValue: false, 'files': zipFiles };
 }
 
+// Picks the themedata entry for the running webOS version. An exact entry (or its alias) wins.
+// Otherwise the theme's newest entry of the same major version that is not newer than the device
+// is used, so a theme made for 3.0.5 keeps working on 3.1.0, 3.2.0, 3.3.0 and later without an
+// alias line for each release.
+function resolveThemeVersion(themedata, version) {
+	if(!themedata)
+		return version;
+
+	var resolved = version;
+
+	if(themedata[resolved] == undefined) {
+		var want = version.split(".");
+		var best = null;
+
+		for(var key in themedata) {
+			var have = key.split(".");
+
+			if((have.length != 3) || (have[0] != want[0]))
+				continue;
+
+			var newer = false, older = false;
+
+			for(var i = 0; i < 3; i++) {
+				if(parseInt(have[i], 10) != parseInt(want[i], 10)) {
+					if(parseInt(have[i], 10) > parseInt(want[i], 10))
+						newer = true;
+					break;
+				}
+			}
+
+			if(newer)
+				continue;
+
+			if(best != null) {
+				for(var i = 0; i < 3; i++) {
+					if(parseInt(have[i], 10) != parseInt(best[i], 10)) {
+						older = (parseInt(have[i], 10) < parseInt(best[i], 10));
+						break;
+					}
+				}
+
+				if(older)
+					continue;
+			}
+
+			best = have;
+		}
+
+		if(best != null)
+			resolved = best.join(".");
+	}
+
+	if((themedata[resolved]) && (themedata[resolved].alias != undefined))
+		resolved = themedata[resolved].alias;
+
+	return resolved;
+}
+
 ControlAssistant.prototype.scanThemes = function(future, args) {
 	if((args.device) && (args.version)) {
 		var fs = IMPORTS.require('fs');
@@ -125,10 +183,13 @@ ControlAssistant.prototype.scanThemes = function(future, args) {
 								screenshots.push("/media/internal/.themes/" + themeDirs[dirIdx] + "/" + jsonData.screenshots[i]);
 							}
 	
-							if((jsonData.themedata) && (jsonData.themedata[version]) &&
-								(jsonData.themedata[version].alias != undefined))
+							version = resolveThemeVersion(jsonData.themedata, version);
+
+							// A theme used through the fallback lists the running version as supported too
+							if((jsonData.themedata) && (jsonData.themedata[args.version] == undefined) &&
+								(jsonData.themedata[version] != undefined) && (versions.indexOf(args.version) == -1))
 							{
-								version = jsonData.themedata[version].alias;
+								versions.push(args.version);
 							}
 
 							if((jsonData.devices.indexOf(args.device) != -1) && (jsonData.themedata[version] != undefined)) {
@@ -306,11 +367,7 @@ ControlAssistant.prototype.applyTheme = function(future, args) {
 
 					var version = args.version;
 
-					if((jsonData.themedata) && (jsonData.themedata[version]) &&
-						(jsonData.themedata[version].alias != undefined))
-					{
-						version = jsonData.themedata[version].alias;
-					}
+					version = resolveThemeVersion(jsonData.themedata, version);
 					
 					if((jsonData.themedata == undefined) || (jsonData.themedata[version] == undefined))
 						continue;
